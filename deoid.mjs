@@ -1,7 +1,18 @@
 #!/usr/bin/env node
-// Deoid CLI: the Deoid coding agent for your terminal.
-// It talks to deoid.xyz for models and runs file and shell tools in the current folder.
-
+/**
+ * Deoid CLI
+ * ------------------------------------------------------------------
+ * The Deoid coding agent in your terminal.
+ *
+ * It uses the same Deoid account, models, credits, agents, skills and
+ * working style as the web workspace. Tools run on the local project
+ * folder: read, write, edit, list, search, shell, fetch and subagents.
+ *
+ * The first run signs you in once. It shows a one-time code, opens
+ * https://deoid.xyz/cli?code=... in your browser, and the browser
+ * approves the terminal automatically. The token is saved in
+ * ~/.deoid/config.json.
+ */
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -24,19 +35,20 @@ const green = (text) => paint('32', text);
 const red = (text) => paint('31', text);
 const cyan = (text) => paint('36', text);
 
-// models: same live catalogue as the web workspace
+/* ── models: same live catalogue as the web workspace ─────────────────── */
 
 let MODELS = [
-  { id: 'deoid-v4.1-high', label: 'DeepSeek V4.1', blurb: 'The strongest model, for long, multi-file work.', credits: 3, contextLength: 1048576 },
-  { id: 'deoid-v4.1-flash-low', label: 'DeepSeek V4.1 Flash', blurb: 'Fast model for everyday edits and questions.', credits: 2, contextLength: 1048576 },
+  { id: 'deoid-v4.1-high', label: 'DeepSeek V4.1', badge: 'fast', blurb: 'The strongest model, for long, multi-file work.', credits: 3, contextLength: 1048576 },
+  { id: 'deoid-v4.1-flash-low', label: 'DeepSeek V4.1 Flash', badge: 'slow', blurb: 'Fast model for everyday edits and questions.', credits: 2, contextLength: 1048576 },
   { id: 'deoid-glm-5.3-flash-slow', label: 'GLM 5.3 Flash', blurb: 'Careful reasoning at a slower pace. Good for tricky bugs.', credits: 2, contextLength: 204800 },
-  { id: 'deoid-ergo-1.0', label: 'Ergo 1.0', blurb: 'Light and cheap for small edits and questions.', credits: 1, contextLength: 1048576 },
   { id: 'deoid-step-5-preview', label: 'Step 5 Preview', blurb: 'Preview model with strong tool use.', credits: 1, contextLength: 262144 },
   { id: 'deoid-nemotron-3.5-lightning', label: 'Nemotron 3.5 Lightning', blurb: 'Free model. Starts a session and uses no credits.', credits: 0, contextLength: 131072 },
 ];
 
 const DEFAULT_MODEL = 'deoid-v4.1-high';
 let ACCOUNT = { balance: null, dailyGrant: null, resetAt: null, sessions: [] };
+/** Set while the TUI is open so async errors print in the panel, not crash the process. */
+let tuiErrorSink = null;
 
 function findModel(value) {
   const input = String(value || '').trim().toLowerCase();
@@ -46,7 +58,7 @@ function findModel(value) {
     || null;
 }
 
-// skills: the same built-in platform skills as the web workspace
+/* ── skills: the same built-in platform skills as the web workspace ───── */
 
 const SKILLS = [
   {
@@ -173,7 +185,7 @@ function findSkill(name) {
     || null;
 }
 
-// agents: primary, subagents and specialists
+/* ── agents: primary, subagents and specialists ───────────────────────── */
 
 const READ_TOOLS = ['read_file', 'list_dir', 'glob_files', 'grep_files', 'fetch_url', 'web_search', 'todo_read', 'todo_write', 'skill_load'];
 const WRITE_TOOLS = [...READ_TOOLS, 'write_file', 'edit_file', 'run_shell'];
@@ -281,7 +293,7 @@ function findAgent(value) {
     || null;
 }
 
-// config
+/* ── config ───────────────────────────────────────────────────────────── */
 
 function loadConfig() {
   try {
@@ -313,7 +325,7 @@ function updateConfig(patch) {
   return next;
 }
 
-// small helpers
+/* ── small helpers ────────────────────────────────────────────────────── */
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -380,7 +392,7 @@ function getTtyInput() {
   return null;
 }
 
-// auth: one-time device code linked to the Deoid account
+/* ── auth: one-time device code linked to the Deoid account ───────────── */
 
 async function login() {
   const cfg = getConfig();
@@ -472,7 +484,7 @@ async function apiRequest(pathname, options = {}) {
   return response.json();
 }
 
-// account: live models, credits, sessions
+/* ── account: live models, credits, sessions ──────────────────────────── */
 
 async function refreshModels() {
   const cfg = getConfig();
@@ -483,6 +495,7 @@ async function refreshModels() {
     const mapped = list.map((item) => ({
       id: String(item.id || ''),
       label: String(item.label || item.name || item.id || ''),
+      badge: String(item.badge || item.deoid_label || ''),
       blurb: String(item.blurb || ''),
       credits: Math.max(0, Number(item.credits) || 0),
       contextLength: Number(item.contextLength ?? item.context_length) || 0,
@@ -552,7 +565,8 @@ function modelListText() {
   MODELS.forEach((model, index) => {
     const active = model.id === cfg.model ? '*' : ' ';
     const price = model.credits === 0 ? 'free' : `${model.credits} credit${model.credits === 1 ? '' : 's'} per session`;
-    lines.push(`${String(index + 1).padStart(2)}. ${active} ${model.label}  (${model.id})  ${price}`);
+    const badge = model.label && model.badge ? ` [${model.badge}]` : '';
+    lines.push(`${String(index + 1).padStart(2)}. ${active} ${model.label}${badge}  (${model.id})  ${price}`);
     if (model.blurb) lines.push(`      ${model.blurb}`);
   });
   lines.push('');
@@ -622,6 +636,8 @@ function helpText() {
     '  /skills         List built-in skills',
     '  /skill <name>   Load a skill into the conversation',
     '  /clear          Clear the conversation',
+    '  /handoff        Make a code to continue this chat on web, desktop or Android',
+    '  /handoff <code> Load a chat from another device into this CLI session',
     '  /login          Sign in again',
     '  /logout         Sign out',
     '  /help           Show this help',
@@ -666,7 +682,7 @@ async function whoami() {
   }
 }
 
-// tools: local project folder operations
+/* ── tools: local project folder operations ───────────────────────────── */
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'coverage', '.deoid']);
 
@@ -941,7 +957,7 @@ async function executeTool(ctx, name, rawArgs) {
   }
 }
 
-// chat transport
+/* ── chat transport ───────────────────────────────────────────────────── */
 
 function parseToolCalls(map) {
   return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => ({
@@ -1030,7 +1046,7 @@ async function streamChat(payload, { onText, signal } = {}) {
   return { content, toolCalls: parseToolCalls(toolMap) };
 }
 
-// agent loop
+/* ── agent loop ───────────────────────────────────────────────────────── */
 
 function systemPrompt(agent, root) {
   const cfg = getConfig();
@@ -1169,7 +1185,7 @@ async function runAgentTurn(runtime, prompt, { agent, root, history, onText, qui
   return { messages: messages.slice(1), finalText };
 }
 
-// commands and terminal UI
+/* ── commands and terminal UI ─────────────────────────────────────────── */
 
 const COMMANDS = [
   { name: '/new', desc: 'Create a new project and choose its folder' },
@@ -1268,6 +1284,30 @@ async function executeSlashCommand(line, io) {
   const [command, ...rest] = line.slice(1).split(/\s+/);
   const arg = rest.join(' ').trim();
   switch (command) {
+    case 'handoff': {
+      try {
+        if (!arg) {
+          const payload = historyToHandoffPayload();
+          if (!payload.length) { io.print('Nothing to hand off yet. Send a message first.'); return { keep: true }; }
+          const created = await createHandoffCode(payload);
+          io.print(`Handoff code: ${created.code}`);
+          io.print(`Open on web, desktop or Android: ${created.url}`);
+          io.print('Or in another terminal: deoid handoff ' + created.code);
+          io.print(`Expires ${new Date(created.expiresAt).toLocaleString()}.`);
+        } else {
+          const payload = await fetchHandoffCode(arg);
+          const turns = payload.messages.map((message) => ({ role: message.role, content: message.text }));
+          runtime.history.splice(0, runtime.history.length, ...turns);
+          io.print(`Loaded handoff ${payload.code}: ${payload.title || 'Chat'}`);
+          io.print(`${turns.length} messages are now in this CLI conversation. Continue with your next message.`);
+          const last = turns[turns.length - 1];
+          if (last) io.print(`Last message (${last.role}): ${String(last.content).slice(0, 200)}`);
+        }
+      } catch (error) {
+        io.print(red(`Handoff failed: ${error instanceof Error ? error.message : String(error)}`));
+      }
+      return { keep: true };
+    }
     case 'help': io.print(helpText()); return { keep: true };
     case 'exit':
     case 'quit': io.exit(); return { keep: false };
@@ -1342,7 +1382,43 @@ async function executeSlashCommand(line, io) {
   }
 }
 
+function historyToHandoffPayload() {
+  const messages = [];
+  for (const message of runtimeHistoryForHandoff) {
+    if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
+    let text = typeof message.content === 'string' ? message.content : '';
+    if (!text.trim()) continue;
+    if (text.length > 12000) text = `${text.slice(0, 12000)}\n[Trimmed]`;
+    messages.push({ role: message.role, text: text.trim(), at: Date.now() });
+  }
+  return messages.slice(-80);
+}
+
+let runtimeHistoryForHandoff = [];
+
+async function createHandoffCode(messages) {
+  const cfg = getConfig();
+  const response = await fetch(`${cfg.baseUrl}/api/deoid-chats/v1/handoff/create`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'CLI chat', model: cfg.model, projectName: '', messages }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || !body.code) throw new Error(body.error || `Handoff failed (${response.status}).`);
+  return { code: body.code, url: body.url || `${cfg.baseUrl}/handoff/${body.code}`, expiresAt: body.expiresAt || '' };
+}
+
+async function fetchHandoffCode(code) {
+  const cfg = getConfig();
+  const clean = String(code || '').trim().toUpperCase();
+  const response = await fetch(`${cfg.baseUrl}/api/deoid-chats/v1/handoff/${encodeURIComponent(clean)}`);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || !body.code) throw new Error(body.error || `Could not load handoff (${response.status}).`);
+  return body;
+}
+
 async function runAgentInTui(runtime, line, history, st, schedule) {
+  runtimeHistoryForHandoff = runtime.history;
   const commitLive = () => {
     if (st.live) {
       const text = st.live.replace(/\r/g, '').replace(/\n+$/, '');
@@ -1545,6 +1621,7 @@ function openTui(runtime) {
   };
   const cfg = getConfig();
   const history = runtime.history;
+  runtimeHistoryForHandoff = runtime.history;
 
   const schedule = () => {
     if (st.closed || st.timer) return;
@@ -1565,9 +1642,13 @@ function openTui(runtime) {
 
   let suspended = false;
   let spinTimer = null;
+  tuiErrorSink = (message) => {
+    try { pushEntry(st, 'error', message); schedule(); } catch { /* keep going */ }
+  };
   const closeTui = () => {
     if (st.closed) return;
     st.closed = true;
+    tuiErrorSink = null;
     if (st.timer) clearTimeout(st.timer);
     if (spinTimer) clearInterval(spinTimer);
     input.removeListener('keypress', onKey);
@@ -1776,14 +1857,14 @@ function openTui(runtime) {
         const chosen = menu[Math.min(st.menuIndex, menu.length - 1)];
         st.input = '';
         st.menuIndex = 0;
-        if (chosen) void executeLine(chosen.name);
+        if (chosen) void executeLine(chosen.name).catch((error) => tuiErrorSink?.(error?.message || String(error)));
       } else {
         st.input = '';
         st.menuIndex = 0;
         if (line) {
           st.history.push(line);
           st.historyIndex = -1;
-          void executeLine(line);
+          void executeLine(line).catch((error) => tuiErrorSink?.(error?.message || String(error)));
         }
       }
       schedule();
@@ -1828,7 +1909,7 @@ function openTui(runtime) {
   return true;
 }
 
-// plain terminal fallback (no TTY)
+/* ── plain terminal fallback (no TTY) ─────────────────────────────────── */
 
 async function runPlainInteractive(runtime) {
   const cfg = getConfig();
@@ -1912,6 +1993,22 @@ async function main() {
   }
   const command = rest[0] || '';
 
+  if (command === 'handoff') {
+    const code = rest.slice(1).join(' ').trim();
+    if (!code) {
+      console.log('Run deoid handoff CODE, or use /handoff inside the terminal UI to make a code.');
+      return;
+    }
+    try {
+      const payload = await fetchHandoffCode(code);
+      console.log(`${bold(payload.title || 'Handoff chat')} (${payload.code})`);
+      for (const message of payload.messages) console.log(`\n${message.role === 'user' ? bold('You') : bold('Deoid')}: ${message.text}`);
+    } catch (error) {
+      console.log(red(error instanceof Error ? error.message : String(error)));
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (command === 'login') { await login(); await refreshModels(); await refreshAccount(); return; }
   if (command === 'logout') { logout(); return; }
   if (command === 'whoami') { const ok = await whoami(); if (!ok) process.exitCode = 1; return; }
@@ -1980,7 +2077,24 @@ async function main() {
   await runPlainInteractive(runtime);
 }
 
+// Keep the terminal UI alive when a background promise fails. Errors are shown
+// in the conversation panel instead of ending the whole CLI process.
+process.on('unhandledRejection', (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  if (tuiErrorSink) tuiErrorSink(`Background error: ${message}`);
+  else console.error(red(`Error: ${message}`));
+});
+process.on('uncaughtException', (error) => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (tuiErrorSink) tuiErrorSink(`Error: ${message}`);
+  else { console.error(red(`Error: ${message}`)); process.exitCode = 1; }
+});
+
 main().catch((error) => {
+  if (tuiErrorSink) {
+    tuiErrorSink(error instanceof Error ? error.message : String(error));
+    return;
+  }
   console.error(red(error instanceof Error ? error.message : String(error)));
-  process.exit(1);
+  process.exitCode = 1;
 });
